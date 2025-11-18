@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>拔河遊戲</title>
+    <!-- 載入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* 自訂遊戲區域樣式 */
+        body {
+            /* 使用 Inter 字體 */
+            font-family: "Inter", sans-serif;
+            /* 防止空白鍵捲動頁面 */
+            overflow: hidden;
+            /* 防止點擊時選取文字 */
+            user-select: none;
+            -webkit-user-select: none;
+            -ms-user-select: none;
+        }
+
+        #game-area {
+            width: 90vw;
+            max-width: 800px;
+            height: 100px;
+            background-color: #a0522d; /* 土地顏色 */
+            border: 5px solid #8b4513; /* 深色邊框 */
+            position: relative;
+            border-radius: 10px;
+            overflow: hidden; /* 確保繩子不會超出範圍 */
+            margin-top: 2rem;
+            margin-bottom: 2rem;
+        }
+
+        /* 中心線 */
+        #center-line {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            left: 50%;
+            width: 6px;
+            background-color: white;
+            transform: translateX(-50%);
+            z-index: 1;
+        }
+
+        /* 勝利/失敗區域線 */
+        .win-line {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            width: 6px;
+            opacity: 0.7;
+        }
+
+        /* 玩家勝利線（綠色） */
+        #player-win-line {
+            right: 20%;
+            background-color: #22c55e; /* green-500 */
+        }
+
+        /* AI 勝利線（紅色） */
+        #ai-win-line {
+            left: 20%;
+            background-color: #ef4444; /* red-500 */
+        }
+
+        /* 繩子 */
+        #rope {
+            position: absolute;
+            top: 50%;
+            left: 5%; /* 繩子不接觸邊緣 */
+            right: 5%;
+            height: 12px;
+            background-color: #f4a460; /* 繩子顏色 */
+            border: 3px solid #d2691e;
+            border-radius: 6px;
+            transform: translateY(-50%);
+            z-index: 2;
+        }
+
+        /* 中心標記（紅旗） */
+        #marker {
+            position: absolute;
+            top: 50%;
+            left: 50%; /* 初始位置在中心 */
+            width: 24px;
+            height: 50px; /* 旗子的高度 */
+            background-color: #dc2626; /* red-600 */
+            border: 3px solid #b91c1c; /* red-800 */
+            transform: translate(-50%, -50%);
+            z-index: 3;
+            /* 平滑移動的過渡效果 */
+            transition: left 0.1s linear;
+        }
+
+        /* 遊戲結束時的訊息 */
+        #message {
+            /* 預設隱藏 */
+            display: none;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.3);
+        }
+
+        /* 重新開始按鈕 */
+        #restart-button {
+            /* 預設隱藏 */
+            display: none;
+        }
+    </style>
+</head>
+<body class="bg-blue-100 min-h-screen flex flex-col items-center justify-center text-center p-4">
+
+    <div class="bg-white p-6 sm:p-10 rounded-2xl shadow-xl max-w-4xl w-full">
+        <h1 class="text-3xl sm:text-5xl font-bold text-blue-800 mb-3">拔河大作戰！</h1>
+        <p id="instructions" class="text-lg sm:text-xl text-gray-700 mb-4">
+            狂按<kbd class="mx-1 px-2 py-1 bg-gray-200 rounded-md shadow-sm border-b-2 border-gray-400">⬅️ 左/右 ➡️</kbd> 鍵 (或 <kbd class="mx-1 px-2 py-1 bg-gray-200 rounded-md shadow-sm border-b-2 border-gray-400">點擊螢幕</kbd>) 來拉繩子！
+        </p>
+
+        <!-- 遊戲區域 -->
+        <div id="game-area">
+            <div id="ai-win-line" class="win-line"></div>
+            <div id="center-line"></div>
+            <div id="player-win-line" class="win-line"></div>
+            <div id="rope"></div>
+            <div id="marker"></div>
+        </div>
+
+        <!-- 遊戲訊息 -->
+        <div id="message" class="text-4xl font-bold mt-4"></div>
+
+        <!-- 重新開始按鈕 -->
+        <button id="restart-button" class="mt-4 bg-blue-600 text-white font-bold py-3 px-8 rounded-lg shadow-md hover:bg-blue-700 active:scale-95 transition duration-300 text-lg">
+            重新開始
+        </button>
+    </div>
+
+    <script>
+        // 獲取 DOM 元素
+        const marker = document.getElementById('marker');
+        const message = document.getElementById('message');
+        const restartButton = document.getElementById('restart-button');
+        const gameArea = document.getElementById('game-area');
+        const instructions = document.getElementById('instructions');
+
+        // 遊戲狀態變數
+        let ropePosition = 0;       // 繩子中心標記的位置 (0 = 中心)
+        let gameActive = true;      // 遊戲是否正在進行
+        let aiInterval = null;      // AI 拉繩子的計時器
+
+        // 遊戲參數
+        const playerStrength = 6;   // 玩家每次拉的力道
+        const aiBaseStrength = 2.5; // AI 基礎力道
+        const aiPullFrequency = 120; // AI 拉的基礎頻率 (毫秒)
+        let winThresholdPlayer = 150; // 玩家勝利的閾值 (會動態計算)
+        let winThresholdAi = -150;  // AI 勝利的閾值 (會動態計算)
+
+        /**
+         * 更新標記在畫面上的位置
+         */
+        function updateMarkerPosition() {
+            // 使用 calc() 結合百分比和像素來精確定位
+            marker.style.left = `calc(50% + ${ropePosition}px)`;
+        }
+
+        /**
+         * 檢查勝利條件
+         */
+        function checkWinCondition() {
+            if (!gameActive) return;
+
+            if (ropePosition >= winThresholdPlayer) {
+                // 玩家勝利
+                endGame(true);
+            } else if (ropePosition <= winThresholdAi) {
+                // AI 勝利
+                endGame(false);
+            }
+        }
+
+        /**
+         * 玩家拉繩子的動作
+         */
+        function playerPull() {
+            if (!gameActive) return;
+
+            // 增加繩子位置
+            ropePosition += playerStrength;
+            
+            // 增加一點視覺反饋
+            marker.style.transform = 'translate(-50%, -50%) scale(1.1)';
+            setTimeout(() => {
+                marker.style.transform = 'translate(-50%, -50%) scale(1)';
+            }, 50);
+
+            updateMarkerPosition();
+            checkWinCondition();
+        }
+
+        /**
+         * AI 拉繩子的動作
+         */
+        function aiPull() {
+            if (!gameActive) return;
+
+            // 隨機化 AI 的力道，讓遊戲更有趣
+            const randomStrength = aiBaseStrength + Math.random() * 2;
+            ropePosition -= randomStrength;
+            updateMarkerPosition();
+            checkWinCondition();
+        }
+
+        /**
+         * 開始新遊戲
+         */
+        function startGame() {
+            // 重置遊戲狀態
+            ropePosition = 0;
+            gameActive = true;
+            
+            // 動態計算勝利閾值
+            // 遊戲區域寬度的一半，再減去 20% 的邊界
+            const gameAreaWidth = gameArea.clientWidth;
+            // (中心 50%) - (AI 勝利線 20%) = 30%
+            const thresholdPercentage = 0.30; 
+            winThresholdPlayer = gameAreaWidth * thresholdPercentage;
+            winThresholdAi = -gameAreaWidth * thresholdPercentage;
+
+            // 重置 UI
+            message.style.display = 'none';
+            restartButton.style.display = 'none';
+            instructions.style.display = 'block'; // 顯示說明
+            updateMarkerPosition();
+
+            // 清除舊的 AI 計時器（如果有的話）
+            if (aiInterval) {
+                clearInterval(aiInterval);
+            }
+
+            // 啟動 AI，使用隨機間隔讓 AI 行為更難預測
+            aiInterval = setInterval(aiPull, aiPullFrequency + (Math.random() - 0.5) * 50);
+        }
+
+        /**
+         * 結束遊戲
+         * @param {boolean} playerWon - 玩家是否勝利
+         */
+        function endGame(playerWon) {
+            gameActive = false;
+            clearInterval(aiInterval); // 停止 AI
+
+            // 隱藏說明
+            instructions.style.display = 'none';
+
+            // 顯示勝利/失敗訊息
+            message.style.display = 'block';
+            if (playerWon) {
+                message.textContent = '你贏了！ 🎉';
+                message.className = 'text-4xl font-bold mt-4 text-green-600';
+            } else {
+                message.textContent = '你輸了... 😥';
+                message.className = 'text-4xl font-bold mt-4 text-red-600';
+            }
+
+            // 顯示重新開始按鈕
+            restartButton.style.display = 'block';
+        }
+
+        // --- 事件監聽器 ---
+
+        // 監聽鍵盤按下事件
+        window.addEventListener('keydown', (e) => {
+            // 檢查是否按下左或右方向鍵
+            if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+                e.preventDefault(); // 防止頁面滾動
+                playerPull();
+            }
+        });
+
+        // 監聽觸控（手機/平板）
+        document.body.addEventListener('touchstart', (e) => {
+            e.preventDefault(); // 防止縮放或滾動
+            playerPull();
+        }, { passive: false });
+
+        // 監聽重新開始按鈕點擊
+        restartButton.addEventListener('click', startGame);
+
+        // 監聽視窗大小改變，重新計算閾值並重置遊戲
+        window.addEventListener('resize', startGame);
+
+        // 頁面載入時自動開始遊戲
+        window.addEventListener('load', startGame);
+
+    </script>
+</body>
+</html>
